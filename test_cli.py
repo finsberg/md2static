@@ -70,6 +70,32 @@ def test_markdown_to_html_renders_emoji_outside_code():
     assert "<code>:tada:\n</code>" in result
 
 
+def test_markdown_to_html_preserves_math():
+    """Test that LaTeX math is passed to MathJax untouched by the markdown parser."""
+    md = (
+        r"Drift $+26\%$ and $\text{Ca}_i + x$, $\Delta t_{\min} < 1$."
+        "\n\n"
+        r"$$\{a, b\}_i * c * d$$"
+        "\n"
+    )
+    result = markdown_to_html(md)
+
+    assert r"$+26\%$" in result
+    assert r"$\text{Ca}_i + x$, $\Delta t_{\min} &lt; 1$" in result
+    assert r"$$\{a, b\}_i * c * d$$" in result
+    assert "<em>" not in result
+
+
+def test_markdown_to_html_leaves_dollars_in_code_alone():
+    """Test that dollar signs in code are not treated as math."""
+    md = "Run `echo $A_$B` and\n\n```bash\necho $HOME_$X\n```\n\nPrice 5 $ or 6 $.\n"
+    result = markdown_to_html(md)
+
+    assert "<code>echo $A_$B</code>" in result
+    assert "$HOME_$X" in result
+    assert "Price 5 $ or 6 $." in result
+
+
 ### 2. Test File Conversion logic (HTML) ###
 
 

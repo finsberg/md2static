@@ -58,6 +58,45 @@ TASK_LIST_ITEM = re.compile(r'<li>(\s*(?:<p>)?)<input type="checkbox"')
 CODE_OR_TAG = re.compile(r"(<pre.*?</pre>|<code>.*?</code>|<[^>]*>)", re.DOTALL)
 
 
+# Code is matched first so that dollar signs inside code are left alone.
+# Inline math follows GitHub's rules: the opening $ is not followed by
+# whitespace and the closing $ is not preceded by whitespace.
+MATH_OR_CODE = re.compile(
+    r"(?P<fence>^[ \t]{0,3}(?P<fchar>`{3,}|~{3,})[^\n]*\n.*?(?:^[ \t]{0,3}(?P=fchar)[`~]*[ \t]*$|\Z))"
+    r"|(?P<code>(?P<ticks>`+).+?(?<!`)(?P=ticks)(?!`))"
+    r"|(?P<escaped>\\\$)"
+    r"|(?P<display>\$\$.+?\$\$)"
+    r"|(?P<inline>\$(?!\s)(?:\\.|[^$\\])+?(?<!\s)\$)",
+    re.DOTALL | re.MULTILINE,
+)
+MATH_PLACEHOLDER = re.compile(r"MD2STATICMATH(\d+)X")
+
+
+def protect_math(md_text):
+    """Replace LaTeX math with placeholders so the markdown parser leaves it alone.
+
+    Without this, backslash escapes such as ``\\%`` and ``\\{`` are consumed
+    and underscores are turned into emphasis before MathJax ever sees the math.
+    """
+    math = []
+
+    def replace(match):
+        expr = match.group("display") or match.group("inline")
+        if expr is None or "\n\n" in expr:
+            return match.group(0)
+        math.append(expr)
+        return f"MD2STATICMATH{len(math) - 1}X"
+
+    return MATH_OR_CODE.sub(replace, md_text), math
+
+
+def restore_math(html_content, math):
+    """Put the math hidden by :func:`protect_math` back, HTML escaped."""
+    return MATH_PLACEHOLDER.sub(
+        lambda m: html.escape(math[int(m.group(1))], quote=False), html_content
+    )
+
+
 def highlight_code(html_content):
     """Syntax highlight fenced code blocks that specify a language."""
 
@@ -95,12 +134,14 @@ def markdown_to_html(md_text):
     # cmark-gfm is the parser GitHub itself uses, so this matches the
     # GitHub API output without needing network access or a token
     logger.debug("Rendering markdown with cmark-gfm")
+    md_text, math = protect_math(md_text)
     html_content = cmarkgfm.github_flavored_markdown_to_html(
         md_text, options=Options.CMARK_OPT_GITHUB_PRE_LANG
     )
     html_content = render_emoji(html_content)
     html_content = add_task_list_classes(html_content)
     html_content = highlight_code(html_content)
+    html_content = restore_math(html_content, math)
 
     css = (files("md2static") / "static" / "github-markdown-light.css").read_text()
     css += HtmlFormatter(style=GitHubLightStyle).get_style_defs(
